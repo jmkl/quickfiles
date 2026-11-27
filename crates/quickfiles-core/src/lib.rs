@@ -26,7 +26,7 @@ pub mod tray;
 mod view;
 mod watch;
 
-pub use crate::core::{Config, Core, CoreError};
+pub use crate::core::{Config, Core, CoreError, STALE};
 pub use crate::engine::{EngineStatus, Wake};
 pub use crate::fmt::{is_text_like, wants_thumbnail};
 pub use crate::images::{

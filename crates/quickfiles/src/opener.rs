@@ -6,6 +6,12 @@
 //! extensions = ["nu", "nuon"]     # with or without the dot, any case
 //! program = 'C:\Tools\editor.exe' # `path` works too; single quotes keep the backslashes
 //! args = ["-o", "$1"]             # optional; default is just the file path
+//! hidden = false                  # true: no console window (command-line tools that just run)
+//!
+//! The program is started directly, never through cmd or pwsh. A command-line program that
+//! needs a terminal (nvim, helix) gets its own console window; to use Windows Terminal write
+//! `program = "wt.exe"`, `args = ["nvim", "$1"]`. A `.cmd` / `.bat` file is run by Windows
+//! through cmd.exe, so point `program` at the real .exe instead.
 //! ```
 //!
 //! `$1` is replaced by the file's full path inside each argument, so paths with spaces stay one
@@ -23,6 +29,8 @@ pub struct Opener {
     exts: Vec<String>,
     program: String,
     args: Vec<String>,
+    /// Windows: start without a console window (for command-line tools that should just run).
+    hidden: bool,
 }
 
 /// Reads every block; bad ones are skipped and reported.
@@ -33,7 +41,7 @@ pub fn from_blocks(blocks: &[Block]) -> (Vec<Opener>, Vec<String>) {
         for key in b.table.keys() {
             if !matches!(
                 key.as_str(),
-                "extension" | "extensions" | "program" | "path" | "args"
+                "extension" | "extensions" | "program" | "path" | "args" | "hidden"
             ) {
                 problems.push(format!(
                     "config line {}: unknown opener setting \"{key}\"",
@@ -56,8 +64,14 @@ pub fn from_blocks(blocks: &[Block]) -> (Vec<Opener>, Vec<String>) {
             .table
             .get("args")
             .and_then(|v| strings(v, |s| s.split_whitespace().map(str::to_owned).collect()));
+        let hidden = b
+            .table
+            .get("hidden")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         match program {
             Some(program) if !exts.is_empty() => out.push(Opener {
+                hidden,
                 exts,
                 program: program.to_owned(),
                 args: args.unwrap_or_else(|| vec!["$1".to_owned()]),
@@ -95,6 +109,12 @@ impl Opener {
         let file = path.to_string_lossy();
         let mut cmd = Command::new(&self.program);
         cmd.args(self.args.iter().map(|a| a.replace("$1", &file)));
+        #[cfg(windows)]
+        if self.hidden {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
         if let Some(dir) = path.parent().filter(|d| d.is_dir()) {
             cmd.current_dir(dir);
         }
@@ -129,6 +149,17 @@ mod tests {
         assert_eq!(find(&o, Path::new("b.txt")).unwrap().args, ["$1"]);
         assert!(find(&o, Path::new("c.rs")).is_none());
         assert!(find(&o, Path::new("noext")).is_none());
+    }
+
+    #[test]
+    fn hidden_flag() {
+        let (o, p) = from_blocks(&[
+            block("extensions = [\"a\"]\nprogram = 'x'\nhidden = true"),
+            block("extensions = [\"b\"]\nprogram = 'x'"),
+        ]);
+        assert!(p.is_empty(), "{p:?}");
+        assert!(find(&o, Path::new("f.a")).unwrap().hidden);
+        assert!(!find(&o, Path::new("f.b")).unwrap().hidden);
     }
 
     #[test]

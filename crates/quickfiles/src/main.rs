@@ -13,8 +13,7 @@ mod opener;
 mod state;
 mod theme;
 mod ui;
-
-use eframe::egui;
+use eframe::egui::{self, IconData};
 
 /// The folder to open from the command line: `qf.exe .`, `qf.exe C:\Users`, `qf.exe "..\x"`.
 /// The first argument that is not a `--flag`; relative paths resolve against the current
@@ -58,10 +57,12 @@ fn main() -> eframe::Result {
     // Reopen at the size the window had last time.
     let saved = quickfiles_core::sys::load_window();
     let size = saved.map_or([1152.0, 760.0], |w| [w.w, w.h]);
+    let icon = IconData{rgba:include_bytes!("../../../icon.raw").into(),width:512,height:512};
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("quickfiles")
             .with_inner_size(size)
+            .with_icon(std::sync::Arc::new(icon))
             .with_maximized(saved.is_some_and(|w| w.maximized))
             .with_min_inner_size([760.0, 440.0])
             // The UI draws its own title bar / window buttons and resize grips (ui/resize.rs).

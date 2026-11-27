@@ -113,7 +113,7 @@ fn draw_header(ui: &mut Ui, cx: &mut Cx<'_>, r: Rect, cols: &Columns) {
     // Select-all checkbox, aligned with the row icons below it.
     let check = Rect::from_center_size(pos2(cols.left + 14.5, cy), vec2(16.0, 16.0));
     let check_response = hit(ui, check.expand(3.0), "select_all", Sense::click());
-    let total = cx.core.view().len();
+    let total = cx.core.display_view().len();
     let all_selected = total > 0 && cx.state.selected.len() >= total;
     let some_selected = !cx.state.selected.is_empty();
     if all_selected {
@@ -245,7 +245,11 @@ fn draw_check_mark(p: &eframe::egui::Painter, rect: Rect, color: eframe::egui::C
 
 fn draw_rows(ui: &mut Ui, cx: &mut Cx<'_>, area: Rect, cols: &Columns) {
     let th = cx.theme;
-    let view = cx.core.view().clone();
+    let view = cx.core.display_view().clone();
+    if cx.core.stale().is_some() {
+        // Back to the real (still loading) view if the results take longer than this.
+        ui.ctx().request_repaint_after(quickfiles_core::STALE);
+    }
     let total = view.len();
 
     if total == 0 {

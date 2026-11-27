@@ -23,7 +23,11 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, header: Rect, area: Rect) {
     ui.painter().rect_filled(header, 0.0, th.palette.background);
     sort_bar(ui, cx, header);
 
-    let view = cx.core.view().clone();
+    let view = cx.core.display_view().clone();
+    if cx.core.stale().is_some() {
+        // Back to the real (still loading) view if the results take longer than this.
+        ui.ctx().request_repaint_after(quickfiles_core::STALE);
+    }
     let total = view.len();
     if total == 0 {
         let text = match view.state() {

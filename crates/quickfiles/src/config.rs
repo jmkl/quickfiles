@@ -357,6 +357,7 @@ pub fn template(
          #\n\
          # [[opener]]\n\
          # extensions = [\"nu\", \"nuon\"]\n\
+         # hidden = true  # no console window (for command-line tools that just run)\n\
          # program = 'C:\\Tools\\editor\\editor.exe'\n\
          # args = [\"-o\", \"$1\"]\n\
          \n[hotkeys]\n\

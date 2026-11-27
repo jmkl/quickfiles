@@ -9,7 +9,7 @@ use std::{
         mpsc::{Sender, channel},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use crate::{
@@ -20,7 +20,7 @@ use crate::{
     nav::Nav,
     store::{Snapshot, Store},
     sys,
-    view::{Shared, View},
+    view::{Shared, View, ViewState},
     watch::Watch,
 };
 
@@ -56,9 +56,15 @@ struct Clipboard {
     cut: bool,
 }
 
+/// How long the previous list stays on screen while a new query has no rows yet.
+pub const STALE: Duration = Duration::from_millis(300);
+
 pub struct Core {
     nav: Nav,
     view: View,
+    /// The view before the last (re)open, with the time of that reopen: shown while the new one
+    /// has no rows yet, so typing in the search box does not blank the list on every key.
+    previous: Option<(View, Instant)>,
     tx: Sender<Command>,
     status: Arc<StatusCell>,
     current_id: Arc<AtomicU64>,
@@ -193,6 +199,7 @@ impl Core {
             jobs: Jobs::new(wake),
             nav,
             view,
+            previous: None,
             tx,
             status,
             current_id,
@@ -221,6 +228,21 @@ impl Core {
 
     pub fn view(&self) -> &View {
         &self.view
+    }
+
+    /// The view to draw: the current one, or (for a short moment after a reopen, while it is
+    /// still empty and loading) the previous one, so the list does not flash blank.
+    pub fn display_view(&self) -> &View {
+        self.stale().unwrap_or(&self.view)
+    }
+
+    /// The previous view, when it is the one being displayed.
+    pub fn stale(&self) -> Option<&View> {
+        let (old, at) = self.previous.as_ref()?;
+        (self.view.is_empty()
+            && matches!(self.view.state(), ViewState::Loading)
+            && at.elapsed() < STALE)
+            .then_some(old)
     }
 
     pub fn status(&self) -> EngineStatus {
@@ -270,7 +292,13 @@ impl Core {
         self.next_id += 1;
         let query: Query = self.nav.query().clone();
         let shared = Shared::new(id);
-        self.view = View::new(shared.clone(), self.tx.clone(), query.clone());
+        let fresh = View::new(shared.clone(), self.tx.clone(), query.clone());
+        let old = std::mem::replace(&mut self.view, fresh);
+        if !old.is_empty() && matches!(old.state(), ViewState::Ready) {
+            self.previous = Some((old, Instant::now()));
+        } else if let Some(p) = &mut self.previous {
+            p.1 = Instant::now(); // typing fast: keep showing the last real list
+        }
         self.current_id.store(id, Ordering::Relaxed);
         let _ = self.tx.send(Command::Open { shared, query });
         self.watch.set(if self.nav.query().is_browse() {
