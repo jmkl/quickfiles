@@ -4,7 +4,10 @@
 //! The app must be running to hear the key: this cannot start a closed app. The window is found
 //! by its title, so the title given to `GlobalHotkey::start` must match the viewport title.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 use crate::engine::Wake;
 
@@ -90,6 +93,8 @@ impl Combo {
 pub struct GlobalHotkey {
     inner: imp::Inner,
     messages: Arc<Mutex<Vec<String>>>,
+    /// Set by the listener thread when the hotkey raised the window; see [`take_raised`](Self::take_raised).
+    raised: Arc<AtomicBool>,
 }
 
 impl GlobalHotkey {
@@ -97,9 +102,16 @@ impl GlobalHotkey {
     /// pressed, so nothing about the window has to be known up front.
     pub fn start(window_title: &str, wake: Wake) -> Self {
         let messages = Arc::new(Mutex::new(Vec::new()));
+        let raised = Arc::new(AtomicBool::new(false));
         Self {
-            inner: imp::Inner::start(window_title.to_owned(), wake, messages.clone()),
+            inner: imp::Inner::start(
+                window_title.to_owned(),
+                wake,
+                messages.clone(),
+                raised.clone(),
+            ),
             messages,
+            raised,
         }
     }
 
@@ -113,12 +125,21 @@ impl GlobalHotkey {
     pub fn take_messages(&self) -> Vec<String> {
         std::mem::take(&mut *self.messages.lock().unwrap_or_else(|e| e.into_inner()))
     }
+
+    /// Whether the hotkey brought the window to the front since the last call.
+    pub fn take_raised(&self) -> bool {
+        self.raised.swap(false, Ordering::SeqCst)
+    }
 }
 
 #[cfg(windows)]
 mod imp {
     use std::{
-        sync::{Arc, Mutex, mpsc},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        },
         thread,
     };
 
@@ -191,7 +212,12 @@ mod imp {
     }
 
     impl Inner {
-        pub fn start(title: String, wake: Wake, messages: Arc<Mutex<Vec<String>>>) -> Self {
+        pub fn start(
+            title: String,
+            wake: Wake,
+            messages: Arc<Mutex<Vec<String>>>,
+            raised: Arc<AtomicBool>,
+        ) -> Self {
             let wanted: Arc<Mutex<Option<Combo>>> = Arc::new(Mutex::new(None));
             let (tx, rx) = mpsc::channel();
             let w = wanted.clone();
@@ -218,6 +244,7 @@ mod imp {
                                     if !hwnd.0.is_null() {
                                         raise(hwnd);
                                     }
+                                    raised.store(true, Ordering::SeqCst);
                                     wake();
                                 }
                                 WM_SET => {
@@ -282,14 +309,14 @@ pub(crate) use imp::raise;
 
 #[cfg(not(windows))]
 mod imp {
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
     use super::{Combo, Wake};
 
     pub struct Inner;
 
     impl Inner {
-        pub fn start(_: String, _: Wake, _: Arc<Mutex<Vec<String>>>) -> Self {
+        pub fn start(_: String, _: Wake, _: Arc<Mutex<Vec<String>>>, _: Arc<AtomicBool>) -> Self {
             Inner
         }
 

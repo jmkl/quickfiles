@@ -28,6 +28,17 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, header: Rect, area: Rect) {
         // Back to the real (still loading) view if the results take longer than this.
         ui.ctx().request_repaint_after(quickfiles_core::STALE);
     }
+    // New content (query, folder, sort, refresh) fades in instead of snapping over.
+    let t = cx.state.list_fade.tick(
+        super::anim::view_serial(&view, 0x6772_6964),
+        super::anim::FADE_SECS,
+    );
+    if t < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    let mut faded = ui.new_child(UiBuilder::new().max_rect(area));
+    faded.set_opacity(super::anim::opacity(t));
+    let ui = &mut faded;
     let total = view.len();
     if total == 0 {
         let text = match view.state() {

@@ -10,7 +10,10 @@ use std::time::Duration;
 
 use quickfiles_core::{Debounce, ScrollGate, Snapshot};
 
-use crate::{theme::Metrics, ui::MenuState};
+use crate::{
+    theme::Metrics,
+    ui::{Fader, MenuState},
+};
 
 pub const SIDEBAR_MIN_W: f32 = 180.0;
 pub const SIDEBAR_MAX_W: f32 = 480.0;
@@ -140,6 +143,8 @@ pub struct State {
     /// Paths waiting for the permanent-delete confirmation.
     pub confirm: Vec<PathBuf>,
     pub menu: Option<MenuState>,
+    /// `config.toml` open in the settings dialog, with the edits not saved yet.
+    pub config: Option<crate::config::Editable>,
     pub toast: Option<(String, Instant)>,
     /// Text preview cache: (row key, lines).
     pub text_preview: Option<(u64, Vec<String>)>,
@@ -160,6 +165,9 @@ pub struct State {
     /// One-shot scroll offset to apply to the list.
     pub scroll_to: Option<f32>,
     pub perf: crate::ui::Perf,
+    /// Fade-in for swapped list / grid content, and for the help / which-key overlay.
+    pub list_fade: Fader,
+    pub hint_fade: Fader,
     /// Which-key panel (bottom left): set each frame while a key sequence is half typed.
     pub hints: Option<crate::hotkeys::Hints>,
     /// `?` panel (bottom right) and the rows it lists.
@@ -216,6 +224,7 @@ impl State {
             rename: None,
             confirm: Vec::new(),
             menu: None,
+            config: None,
             toast: None,
             text_preview: None,
             reported_jobs: HashSet::new(),
@@ -231,6 +240,8 @@ impl State {
             restore_scroll_next: false,
             scroll_to: None,
             perf: crate::ui::Perf::default(),
+            list_fade: Fader::default(),
+            hint_fade: Fader::default(),
             hints: None,
             help_open: false,
             last_size: eframe::egui::Vec2::ZERO,

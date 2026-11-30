@@ -215,6 +215,200 @@ fn hotkey_lines(value: &Value, text: &str, errors: &mut Vec<String>) -> String {
     lines.join("\n")
 }
 
+/// One editable `key = value` line of the file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    /// 0-based line in the source this row was read from.
+    pub line: usize,
+    /// Section header the line sits under, as written (`[general]`, `[[themes]]`).
+    pub section: String,
+    pub indent: String,
+    /// The key exactly as written, quotes included (`\"Ctrl+B\"`).
+    pub key: String,
+    /// Editable value: the unescaped text of a quoted string, otherwise the TOML value.
+    pub value: String,
+    /// Save inside double quotes (a string), escaping as needed.
+    pub quoted: bool,
+    /// Trailing `# ...` comment on the line, kept as written.
+    pub comment: String,
+    /// The value as it was read: an untouched row is written back byte-for-byte.
+    orig: String,
+}
+
+impl Row {
+    fn render_value(&self) -> String {
+        if !self.quoted {
+            return self.value.trim().to_owned();
+        }
+        let mut out = String::from("\"");
+        for ch in self.value.chars() {
+            match ch {
+                '\\' => out.push_str("\\\\"),
+                '"' => out.push_str("\\\""),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                other => out.push(other),
+            }
+        }
+        out.push('"');
+        out
+    }
+}
+
+/// The file split into editable rows, keeping the untouched lines so comments, blank lines and
+/// values the dialog cannot edit (arrays written over several lines) survive a save.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Editable {
+    lines: Vec<String>,
+    pub rows: Vec<Row>,
+}
+
+impl Editable {
+    pub fn from_text(text: &str) -> Self {
+        let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+        let mut rows = Vec::new();
+        let mut section = String::new();
+        for (i, line) in lines.iter().enumerate() {
+            let t = line.trim();
+            if t.is_empty() || t.starts_with('#') {
+                continue;
+            }
+            if t.starts_with('[') {
+                section = t.to_owned();
+                continue;
+            }
+            let Some((key, rest)) = split_key(t) else {
+                continue;
+            };
+            let (raw, comment) = split_comment(rest);
+            let raw = raw.trim();
+            // Multiline arrays / inline tables have no single line to rewrite safely.
+            if raw.is_empty()
+                || (raw.starts_with('[') && !raw.ends_with(']'))
+                || (raw.starts_with('{') && !raw.ends_with('}'))
+            {
+                continue;
+            }
+            let (value, quoted) = decode(raw);
+            rows.push(Row {
+                line: i,
+                section: section.clone(),
+                indent: line[..line.len() - line.trim_start().len()].to_owned(),
+                key: key.to_owned(),
+                orig: value.clone(),
+                value,
+                quoted,
+                comment: comment.to_owned(),
+            });
+        }
+        Self { lines, rows }
+    }
+
+    /// The file with every row's value written back; all other lines are byte-identical.
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        for (i, line) in self.lines.iter().enumerate() {
+            match self.rows.iter().find(|r| r.line == i) {
+                // Unedited rows keep their quote style, spacing and comment exactly.
+                Some(row) if row.value == row.orig => out.push_str(line),
+                Some(row) => {
+                    out.push_str(&row.indent);
+                    out.push_str(&row.key);
+                    out.push_str(" = ");
+                    out.push_str(&row.render_value());
+                    if !row.comment.is_empty() {
+                        out.push(' ');
+                        out.push_str(row.comment.trim_end());
+                    }
+                }
+                None => out.push_str(line),
+            }
+            out.push('\n');
+        }
+        out
+    }
+}
+
+/// The key and the part after `=`; `None` for a line that is not `key = value`.
+fn split_key(t: &str) -> Option<(&str, &str)> {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (i, ch) in t.char_indices() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' && q == '"' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '=' => return Some((t[..i].trim(), &t[i + 1..])),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Splits the text after `=` into the value and a trailing `# ...` comment when the `#` is
+/// outside quotes. A quoted `"#"` stays part of the value.
+fn split_comment(s: &str) -> (&str, &str) {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (i, ch) in s.char_indices() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' && q == '"' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '#' => return (&s[..i], &s[i..]),
+            _ => {}
+        }
+    }
+    (s, "")
+}
+
+/// A TOML scalar as editable text, and whether it must be saved quoted.
+fn decode(raw: &str) -> (String, bool) {
+    if raw.len() >= 2 && raw.starts_with('"') && raw.ends_with('"') {
+        (unescape(&raw[1..raw.len() - 1]), true)
+    } else if raw.len() >= 2 && raw.starts_with('\'') && raw.ends_with('\'') {
+        (raw[1..raw.len() - 1].to_owned(), true)
+    } else {
+        (raw.to_owned(), false)
+    }
+}
+
+fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some(other) => out.push(other),
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
 /// 1-based line of `key = ...` (the key may be quoted), or 0 when it is not found.
 fn find_line(text: &str, key: &str) -> usize {
     text.lines()
@@ -493,6 +687,53 @@ mod tests {
     }
 
     #[test]
+    fn rows_round_trip_and_edits_keep_comments() {
+        let text = "# top\n\
+            [theme]\n\
+            accent = \"#0079a6\"   # the accent\n\
+            font_size = 13\n\
+            [[opener]]\n\
+            args = [\"-o\", \"$1\"]\n\
+            program = 'C:\\ed.exe'\n\
+            [hotkeys]\n\
+            \"Ctrl+B\" = \"ToggleSidebar\"\n";
+        let mut e = Editable::from_text(text);
+        assert_eq!(e.rows.len(), 5, "{:?}", e.rows);
+        assert_eq!(e.render(), text, "untouched text is byte-identical");
+
+        let accent = e.rows.iter_mut().find(|r| r.key == "accent").unwrap();
+        assert_eq!(accent.value, "#0079a6");
+        assert!(accent.quoted);
+        accent.value = "#ff0000".to_owned();
+
+        let hotkey = e.rows.iter_mut().find(|r| r.key == "\"Ctrl+B\"").unwrap();
+        hotkey.value = "NewTab".to_owned();
+
+        let out = e.render();
+        assert!(out.contains("accent = \"#ff0000\" # the accent"), "{out}");
+        assert!(out.contains("\"Ctrl+B\" = \"NewTab\""), "{out}");
+        assert!(out.contains("program = 'C:\\ed.exe'"), "{out}");
+        assert!(out.contains("font_size = 13"), "{out}");
+    }
+
+    #[test]
+    fn a_hash_inside_a_string_is_not_a_comment() {
+        let e = Editable::from_text("[theme]\naccent = \"#0079a6\"\n");
+        assert_eq!(e.rows[0].value, "#0079a6");
+        assert!(e.rows[0].comment.is_empty());
+    }
+
+    #[test]
+    fn quoted_edits_are_escaped() {
+        let mut e = Editable::from_text("[general]\nglobal_hotkey = \"none\"\n");
+        e.rows[0].value = "a \"b\" \\ c".to_owned();
+        assert!(
+            e.render()
+                .contains("global_hotkey = \"a \\\"b\\\" \\\\ c\"")
+        );
+    }
+
+    #[test]
     fn named_themes_and_openers() {
         let s = parse(
             "[theme]\nactive_theme = \"tokyo night\"\n\
@@ -509,7 +750,7 @@ mod tests {
         assert_eq!(s.themes[1].name, "catppuccin");
         assert_eq!(s.themes[1].entries.len(), 2);
         assert_eq!(s.openers.len(), 1);
-        assert_eq!(s.openers[0].line, 6);
+        assert_eq!(s.openers[0].line, 10, "the [[opener]] header's line");
         assert!(s.hotkeys.contains("Ctrl+B = NewTab"));
     }
 }

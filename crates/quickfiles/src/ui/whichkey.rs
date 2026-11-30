@@ -38,6 +38,14 @@ pub fn overlay(ui: &mut Ui, cx: &mut Cx<'_>, full: Rect) {
             return;
         }
     }
+    let visible = cx.state.help_open || cx.state.hints.is_some();
+    let t = cx
+        .state
+        .hint_fade
+        .tick(u64::from(visible), super::anim::FADE_SECS);
+    if t < 1.0 {
+        ui.ctx().request_repaint();
+    }
     let (title, hint, rows) = if let Some(h) = &cx.state.hints {
         let rows: Vec<Row> = h
             .items
@@ -68,7 +76,7 @@ pub fn overlay(ui: &mut Ui, cx: &mut Cx<'_>, full: Rect) {
     } else {
         return;
     };
-    draw(ui, cx, full, &title, &hint, &rows);
+    draw(ui, cx, full, &title, &hint, &rows, t);
 }
 
 fn text_w(p: &Painter, text: &str, font: &FontId) -> f32 {
@@ -100,11 +108,20 @@ fn draw_chips(p: &Painter, pal: &Palette, font: &FontId, mut x: f32, mid_y: f32,
     }
 }
 
-fn draw(ui: &mut Ui, cx: &mut Cx<'_>, full: Rect, title: &str, hint: &str, rows: &[Row]) {
+fn draw(
+    ui: &mut Ui,
+    cx: &mut Cx<'_>,
+    full: Rect,
+    title: &str,
+    hint: &str,
+    rows: &[Row],
+    fade: f32,
+) {
     let pal = &cx.theme.palette;
     let font = cx.theme.font.clone();
     let key_font = FontId::proportional(font.size - 1.0);
-    let p = ui.painter().clone();
+    let mut p = ui.painter().clone();
+    p.set_opacity(super::anim::opacity(fade));
 
     let keys_col = rows
         .iter()

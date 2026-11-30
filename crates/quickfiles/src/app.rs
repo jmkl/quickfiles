@@ -132,15 +132,21 @@ fn load_config() -> Loaded {
 }
 
 impl App {
-    /// Ctrl+Shift+R: apply `config.toml` again without restarting.
-    fn reload_config(&mut self) {
+    /// Ctrl+Shift+R: apply `config.toml` again without restarting. Returns whether it was clean.
+    fn reload_config(&mut self) -> bool {
         let l = load_config();
+        let clean = l.problems.is_empty();
         self.theme = l.theme;
         self.theme.restyle(&self.ctx);
         self.hotkeys = l.hotkeys;
         self.openers = l.openers;
         self.state.help_rows = self.hotkeys.help_rows();
         self.global.set(l.global);
+        // The settings dialog shows the file as it is on disk: pick up outside edits too.
+        if self.state.config.is_some() {
+            let text = sys::read_config(config::FILE).unwrap_or_default();
+            self.state.config = Some(config::Editable::from_text(&text));
+        }
         match l.problems.first() {
             None => self.state.say("Config reloaded"),
             Some(first) => self.state.say(format!(
@@ -148,6 +154,7 @@ impl App {
                 l.problems.len()
             )),
         }
+        clean
     }
 
     pub fn new(
@@ -367,7 +374,20 @@ impl App {
                 let keys = self.core.view().loaded_keys();
                 self.state.selected.extend(keys);
             }
-            Action::ReloadConfig => self.reload_config(),
+            Action::ReloadConfig => {
+                self.reload_config();
+            }
+            Action::OpenConfig => {
+                let text = sys::read_config(config::FILE).unwrap_or_default();
+                self.state.config = Some(config::Editable::from_text(&text));
+            }
+            Action::SaveConfig(text) => {
+                if let Err(e) = sys::write_config(config::FILE, &text) {
+                    self.state.say(format!("Could not save config: {e}"));
+                } else if self.reload_config() {
+                    self.state.say("Config saved");
+                }
+            }
             Action::ToggleHelp => self.state.help_open = !self.state.help_open,
             Action::Escape => {
                 if self.state.help_open {
@@ -896,6 +916,10 @@ impl eframe::App for App {
         for message in self.global.take_messages() {
             self.state.say(message);
         }
+        // The global hotkey or the tray's Show brought the window back: start typing in search.
+        if self.global.take_raised() | self.tray.take_raised() {
+            self.state.focus_search = true;
+        }
         self.report_jobs();
         self.drag_out(ui.ctx());
         // Another launch (`qf.exe C:\x`) asked this window to open a folder.
@@ -961,8 +985,11 @@ impl eframe::App for App {
 
         // Hotkeys are applied before drawing, so their effect shows in this very frame.
         let mut actions = Vec::new();
-        self.hotkeys
-            .poll(ui.ctx(), self.state.menu.is_some(), &mut actions);
+        self.hotkeys.poll(
+            ui.ctx(),
+            self.state.menu.is_some() || self.state.config.is_some(),
+            &mut actions,
+        );
         self.state.hints = self.hotkeys.hints();
         for action in actions.drain(..) {
             self.apply(action);

@@ -2,7 +2,7 @@
 //! pointer position, so they need no egui widget machinery. While a menu is open every other
 //! widget is hover-only (`widgets::hit`), so a click never reaches what is underneath.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{Color32, Key, LayerId, Order, Pos2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 
@@ -57,6 +57,8 @@ pub struct MenuState {
     pub items: Vec<MenuItem>,
     /// Opened this frame: ignore the click that opened it.
     pub fresh: bool,
+    /// When it appeared, so it can fade in.
+    pub opened: Instant,
 }
 
 impl MenuState {
@@ -66,6 +68,7 @@ impl MenuState {
             header: None,
             items,
             fresh: true,
+            opened: Instant::now(),
         }
     }
 
@@ -104,7 +107,12 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, full: Rect) {
             .max(full.top() + 4.0),
     );
     let rect = Rect::from_min_size(min, size);
-    let p = ctx.layer_painter(LayerId::new(Order::Foreground, crate::ids::id("qf_menu")));
+    let mut p = ctx.layer_painter(LayerId::new(Order::Foreground, crate::ids::id("qf_menu")));
+    // Subtle fade-in on open; the panel is painted on its own layer, so this does not dim the app.
+    let age = menu.opened.elapsed().as_secs_f32();
+    p.set_opacity(super::anim::opacity(super::anim::ease_out(
+        (age / 0.12).min(1.0),
+    )));
 
     p.rect_filled(
         rect.translate(vec2(0.0, 3.0)).expand(1.0),
@@ -199,8 +207,13 @@ pub fn toast(ui: &mut Ui, cx: &mut Cx<'_>, full: Rect) {
         return;
     }
     let ctx = ui.ctx().clone();
-    ctx.request_repaint_after(Duration::from_millis(100));
-    let alpha = ((SHOW - age) / 0.5).clamp(0.0, 1.0);
+    let fade_in = (age / 0.12).min(1.0);
+    if fade_in < 1.0 {
+        ctx.request_repaint();
+    } else {
+        ctx.request_repaint_after(Duration::from_millis(100));
+    }
+    let alpha = super::anim::ease_out(fade_in) * ((SHOW - age) / 0.5).clamp(0.0, 1.0);
     let th = cx.theme;
     let pal = &th.palette;
     let p = ctx.layer_painter(LayerId::new(Order::Tooltip, crate::ids::id("qf_toast")));

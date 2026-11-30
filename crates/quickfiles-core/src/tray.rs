@@ -14,6 +14,8 @@ use crate::engine::Wake;
 
 pub struct Tray {
     quitting: Arc<AtomicBool>,
+    /// Set when Show raised the window; see [`take_raised`](Self::take_raised).
+    raised: Arc<AtomicBool>,
     active: bool,
     title: String,
 }
@@ -22,9 +24,16 @@ impl Tray {
     /// `window_title` must match the viewport title: the window is found by it.
     pub fn start(window_title: &str, wake: Wake) -> Self {
         let quitting = Arc::new(AtomicBool::new(false));
-        let active = imp::start(window_title.to_owned(), wake, quitting.clone());
+        let raised = Arc::new(AtomicBool::new(false));
+        let active = imp::start(
+            window_title.to_owned(),
+            wake,
+            quitting.clone(),
+            raised.clone(),
+        );
         Self {
             quitting,
+            raised,
             active,
             title: window_title.to_owned(),
         }
@@ -44,6 +53,11 @@ impl Tray {
     /// Exit was chosen in the tray menu: the next close request must really close.
     pub fn quitting(&self) -> bool {
         self.quitting.load(Ordering::SeqCst)
+    }
+
+    /// Whether Show brought the window to the front since the last call.
+    pub fn take_raised(&self) -> bool {
+        self.raised.swap(false, Ordering::SeqCst)
     }
 }
 
@@ -119,6 +133,7 @@ mod imp {
         title: Vec<u16>,
         wake: Wake,
         quitting: Arc<AtomicBool>,
+        raised: Arc<AtomicBool>,
         /// Broadcast by Explorer after it restarts: the icon has to be added again.
         created: u32,
     }
@@ -135,6 +150,7 @@ mod imp {
         if !hwnd.0.is_null() {
             crate::global_hotkey::raise(hwnd);
         }
+        s.raised.store(true, Ordering::SeqCst);
         (s.wake)();
     }
 
@@ -265,7 +281,12 @@ mod imp {
         unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
     }
 
-    pub fn start(title: String, wake: Wake, quitting: Arc<AtomicBool>) -> bool {
+    pub fn start(
+        title: String,
+        wake: Wake,
+        quitting: Arc<AtomicBool>,
+        raised: Arc<AtomicBool>,
+    ) -> bool {
         let (tx, rx) = mpsc::channel();
         let spawned = thread::Builder::new()
             .name("qf-tray".to_owned())
@@ -277,6 +298,7 @@ mod imp {
                         title: title.encode_utf16().chain(Some(0)).collect(),
                         wake,
                         quitting,
+                        raised,
                         created,
                     });
                     let class = w!("quickfiles_tray");
@@ -325,7 +347,7 @@ mod imp {
 
     use crate::engine::Wake;
 
-    pub fn start(_: String, _: Wake, _: Arc<AtomicBool>) -> bool {
+    pub fn start(_: String, _: Wake, _: Arc<AtomicBool>, _: Arc<AtomicBool>) -> bool {
         false
     }
 

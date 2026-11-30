@@ -217,6 +217,11 @@ pub fn read_config(name: &str) -> Option<String> {
     std::fs::read_to_string(config_path(name)).ok()
 }
 
+/// Overwrites a settings file (the in-app settings dialog saves through this).
+pub fn write_config(name: &str, contents: &str) -> std::io::Result<()> {
+    std::fs::write(config_path(name), contents)
+}
+
 /// Writes `contents` only when the file does not exist yet (never overwrites user edits).
 pub fn write_config_if_missing(name: &str, contents: &str) {
     let p = config_path(name);

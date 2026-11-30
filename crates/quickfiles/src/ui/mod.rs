@@ -2,6 +2,8 @@
 //! computed by [`layout::Regions`]. Modules read the [`Theme`], mutate view-state directly,
 //! and request anything with side effects (navigation, file operations) through [`Action`].
 
+pub mod anim;
+mod config_dialog;
 mod dnd;
 mod drives;
 mod file_list;
@@ -32,6 +34,7 @@ use quickfiles_core::{Conflict, Core, EngineStatus};
 
 use crate::{state::State, theme::Theme};
 
+pub use anim::Fader;
 pub use dnd::dropped;
 pub use menu::{MenuItem, MenuState};
 pub use perf::Perf;
@@ -105,6 +108,10 @@ pub enum Action {
     ToggleHelp,
     /// Ctrl+Shift+R: re-read `config.toml` (hotkeys, theme, global hotkey).
     ReloadConfig,
+    /// The title bar's settings button: open `config.toml` in the dialog.
+    OpenConfig,
+    /// Save the text edited in the settings dialog, then apply it.
+    SaveConfig(String),
     /// Ctrl + mouse wheel: up = grid, down = list.
     SetGrid(bool),
     CopyPath,
@@ -174,8 +181,11 @@ pub fn draw(ui: &mut Ui, cx: &mut Cx<'_>) {
     if cx.state.resizing {
         ctx.request_repaint_after(RESIZE_SETTLE);
     }
-    // Widgets go inert while a menu is open (it was opened in an earlier frame).
-    widgets::set_modal(&ctx, cx.state.menu.as_ref().is_some_and(|m| !m.fresh));
+    // Widgets go inert while a menu or the settings dialog is open.
+    widgets::set_modal(
+        &ctx,
+        cx.state.menu.as_ref().is_some_and(|m| !m.fresh) || cx.state.config.is_some(),
+    );
     cx.tex.begin_frame();
     cx.core.images().begin_frame();
 
@@ -231,6 +241,7 @@ pub fn draw(ui: &mut Ui, cx: &mut Cx<'_>) {
     }
     title_bar::show(ui, cx, regions.title);
     menu::show(ui, cx, full);
+    config_dialog::show(ui, cx, full);
     menu::toast(ui, cx, full);
     dnd::overlay(ui, cx, full);
     perf::overlay(ui, cx, full);

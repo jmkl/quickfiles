@@ -11,6 +11,7 @@ use crate::theme::Palette;
 pub enum Icon {
     // Chrome
     Menu,
+    Settings,
     PanelRight,
     Search,
     Close,
@@ -69,6 +70,16 @@ pub fn paint_scaled(p: &Painter, pal: &Palette, icon: Icon, c: Pos2, tint: Color
         Icon::Menu => {
             for y in [-5.0, 0.0, 5.0] {
                 line(&[(-6.0, y), (6.0, y)], s);
+            }
+        }
+        Icon::Settings => {
+            let st = Stroke::new(1.2, tint);
+            p.circle_stroke(c, 4.0 * k, st);
+            p.circle_stroke(c, 1.4 * k, st);
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                let (sin, cos) = a.sin_cos();
+                line(&[(cos * 5.2, sin * 5.2), (cos * 6.8, sin * 6.8)], st);
             }
         }
         Icon::PanelRight => {

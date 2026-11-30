@@ -37,7 +37,7 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, r: Rect) {
 
     // Left control
     let cy = r.top() + 16.5;
-    let menu_right = r.left() + 19.5 + 16.0;
+    let menu_right = r.left() + 19.5 + 34.0 + 16.0;
     // Hamburger toggles the left sidebar (Ctrl+B).
     if icon_button(
         ui,
@@ -51,6 +51,21 @@ pub fn show(ui: &mut Ui, cx: &mut Cx<'_>, r: Rect) {
     .clicked()
     {
         cx.actions.push(Action::ToggleSidebar);
+    }
+
+    // Settings (right of the menu): every `config.toml` value in an editable dialog.
+    if icon_button(
+        ui,
+        th,
+        Icon::Settings,
+        pos2(r.left() + 19.5 + 34.0, cy),
+        vec2(30.0, 26.0),
+        "settings",
+        true,
+    )
+    .clicked()
+    {
+        cx.actions.push(Action::OpenConfig);
     }
 
     // Preview panel toggle (Alt+P), just left of the window buttons.
