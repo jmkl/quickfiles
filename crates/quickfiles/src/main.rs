@@ -57,7 +57,11 @@ fn main() -> eframe::Result {
     // Reopen at the size the window had last time.
     let saved = quickfiles_core::sys::load_window();
     let size = saved.map_or([1152.0, 760.0], |w| [w.w, w.h]);
-    let icon = IconData{rgba:include_bytes!("../../../icon.raw").into(),width:512,height:512};
+    let icon = IconData {
+        rgba: include_bytes!("../../../icon.raw").into(),
+        width: 512,
+        height: 512,
+    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("quickfiles")
